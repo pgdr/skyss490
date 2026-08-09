@@ -9,15 +9,17 @@ from datetime import datetime, timezone
 
 import requests
 
+
 API_URL = "https://api.entur.io/realtime/v1/rest/sx"
 DATASET_ID = "SKY"
 LINE_NUMBER = "490"
 LINE_REF = f"{DATASET_ID}:Line:{LINE_NUMBER}"
-CLIENT_NAME = "Beinveien"
+CLIENT_NAME = "personal-line-490-checker"
 DB_FILE = "situations.sqlite"
 
 SERVICE_JOURNEY_PATTERN = re.compile(
-    rf"^{re.escape(DATASET_ID)}:ServiceJourney:" rf"{re.escape(LINE_NUMBER)}(?:-|$)"
+    rf"^{re.escape(DATASET_ID)}:ServiceJourney:"
+    rf"{re.escape(LINE_NUMBER)}(?:-|$)"
 )
 
 DATABASE_SCHEMA = """
@@ -92,8 +94,15 @@ def translated_text(value):
             if not isinstance(entry, Mapping):
                 continue
 
-            language = entry.get("lang") or entry.get("Language")
-            text = entry.get("value") or entry.get("Value") or entry.get("#text")
+            language = (
+                entry.get("lang")
+                or entry.get("Language")
+            )
+            text = (
+                entry.get("value")
+                or entry.get("Value")
+                or entry.get("#text")
+            )
 
             if language == preferred_language and text:
                 return str(text).strip()
@@ -146,19 +155,25 @@ def situation_elements(payload):
     if not isinstance(service_delivery, Mapping):
         return
 
-    deliveries = as_list(service_delivery.get("SituationExchangeDelivery"))
+    deliveries = as_list(
+        service_delivery.get("SituationExchangeDelivery")
+    )
 
     for delivery in deliveries:
         if not isinstance(delivery, Mapping):
             continue
 
-        situations_containers = as_list(delivery.get("Situations"))
+        situations_containers = as_list(
+            delivery.get("Situations")
+        )
 
         for situations in situations_containers:
             if not isinstance(situations, Mapping):
                 continue
 
-            elements = as_list(situations.get("PtSituationElement"))
+            elements = as_list(
+                situations.get("PtSituationElement")
+            )
 
             for situation in elements:
                 if isinstance(situation, Mapping):
@@ -173,8 +188,12 @@ def parse_validity_periods(value):
         if not isinstance(period_value, Mapping):
             continue
 
-        start_time = text_value(period_value.get("StartTime"))
-        end_time = text_value(period_value.get("EndTime"))
+        start_time = text_value(
+            period_value.get("StartTime")
+        )
+        end_time = text_value(
+            period_value.get("EndTime")
+        )
 
         if not start_time and not end_time:
             continue
@@ -192,12 +211,25 @@ def parse_validity_periods(value):
 def parse_situation(situation):
     """Convert a SIRI situation into a simpler dictionary."""
     return {
-        "progress": text_value(situation.get("Progress")).lower(),
-        "summary": (translated_text(situation.get("Summary")) or "Service disruption"),
-        "description": translated_text(situation.get("Description")),
-        "creation_time": text_value(situation.get("CreationTime")),
-        "validity_periods": parse_validity_periods(situation.get("ValidityPeriod")),
-        "situation_number": text_value(situation.get("SituationNumber")),
+        "progress": text_value(
+            situation.get("Progress")
+        ).lower(),
+        "summary": (
+            translated_text(situation.get("Summary"))
+            or "Service disruption"
+        ),
+        "description": translated_text(
+            situation.get("Description")
+        ),
+        "creation_time": text_value(
+            situation.get("CreationTime")
+        ),
+        "validity_periods": parse_validity_periods(
+            situation.get("ValidityPeriod")
+        ),
+        "situation_number": text_value(
+            situation.get("SituationNumber")
+        ),
     }
 
 
@@ -233,10 +265,14 @@ def fetch_disruptions():
     try:
         payload = response.json()
     except ValueError as error:
-        raise RuntimeError("Entur returned invalid JSON") from error
+        raise RuntimeError(
+            "Entur returned invalid JSON"
+        ) from error
 
     if not isinstance(payload, Mapping):
-        raise RuntimeError("Entur returned an unexpected JSON structure")
+        raise RuntimeError(
+            "Entur returned an unexpected JSON structure"
+        )
 
     open_disruptions = []
     closed_disruptions = []
@@ -339,16 +375,15 @@ def store_disruptions(disruptions):
             if not situation_id:
                 continue
 
-            if (
-                latest_recorded_status(
-                    connection,
-                    situation_id,
-                )
-                == status
-            ):
+            if latest_recorded_status(
+                connection,
+                situation_id,
+            ) == status:
                 continue
 
-            start_time, end_time = validity_bounds(disruption)
+            start_time, end_time = validity_bounds(
+                disruption
+            )
 
             connection.execute(
                 """
@@ -400,15 +435,24 @@ def print_disruption(disruption):
     print(f"Summary: {disruption['summary']}")
 
     if disruption["description"]:
-        print(f"Description: {disruption['description']}")
+        print(
+            f"Description: {disruption['description']}"
+        )
 
     if disruption["creation_time"]:
-        print(f"Created: {disruption['creation_time']}")
+        print(
+            f"Created: {disruption['creation_time']}"
+        )
 
-    print_validity_periods(disruption["validity_periods"])
+    print_validity_periods(
+        disruption["validity_periods"]
+    )
 
     if disruption["situation_number"]:
-        print(f"Situation: " f"{disruption['situation_number']}")
+        print(
+            f"Situation: "
+            f"{disruption['situation_number']}"
+        )
 
 
 def print_group(title, disruptions):
@@ -431,15 +475,20 @@ def run_check():
     """Fetch, store, and print current disruptions."""
     open_disruptions, closed_disruptions = fetch_disruptions()
 
-    inserted = store_disruptions(open_disruptions + closed_disruptions)
+    inserted = store_disruptions(
+        open_disruptions + closed_disruptions
+    )
 
     print_group("Open", open_disruptions)
     print()
     print_group("Closed", closed_disruptions)
     print()
-    print(f"Database: inserted {inserted} new status " f"record(s) into {DB_FILE}")
+    print(
+        f"Database: inserted {inserted} new status "
+        f"record(s) into {DB_FILE}"
+    )
 
-    if open_disruptions:
+    if inserted > 0:
         return 2
 
     return 0
@@ -453,7 +502,8 @@ def fetch_log_records():
     record.
     """
     with sqlite3.connect(DB_FILE) as connection:
-        return connection.execute("""
+        return connection.execute(
+            """
             SELECT
                 history.situation_id,
                 history.status,
@@ -473,7 +523,8 @@ def fetch_log_records():
                         AND closed.status = 'closed'
                 )
             ORDER BY history.timestamp DESC
-            """).fetchall()
+            """
+        ).fetchall()
 
 
 def print_log_record(record):
